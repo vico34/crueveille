@@ -28,6 +28,30 @@
       "already_configured": "Cette surveillance Vigicrues est deja configuree."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options CrueVeille",
+        "data": {
+          "station_code": "Code station Vigicrues",
+          "latitude": "Latitude",
+          "longitude": "Longitude",
+          "radius_km": "Rayon de recherche (km)",
+          "warning_height_m": "Seuil hauteur vigilance (m)",
+          "critical_height_m": "Seuil hauteur critique (m)",
+          "warning_rise_cm_h": "Hausse vigilance (cm/h)",
+          "critical_rise_cm_h": "Hausse critique (cm/h)",
+          "forecast_hours": "Projection (heures)",
+          "alert_level": "Niveau qui declenche l'alerte"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossible de contacter l'API Hub'Eau.",
+      "invalid_number": "Un champ numerique contient une valeur invalide.",
+      "missing_location": "Renseignez une position ou un code station."
+    }
+  },
   "entity": {
     "sensor": {
       "water_level": {
