@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any, Dict, Optional
 
 import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_NAME
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .api import Station, VigicruesApiClient, VigicruesApiError
 from .const import (
     CONF_ALERT_LEVEL,
     CONF_CRITICAL_HEIGHT_M,
@@ -51,7 +54,7 @@ class VigicruesAlertConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 title = await self._validate_and_title(user_input)
             except ValueError as err:
                 errors["base"] = str(err)
-            except Exception:  # noqa: BLE001
+            except VigicruesApiError:
                 errors["base"] = "cannot_connect"
             else:
                 await self.async_set_unique_id(_unique_id(user_input))
@@ -81,24 +84,7 @@ class VigicruesAlertConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def _validate_and_title(self, user_input: Dict[str, Any]) -> str:
-        from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
-        from .api import VigicruesApiClient
-
-        client = VigicruesApiClient(async_get_clientsession(self.hass))
-        station_code = user_input.get(CONF_STATION_CODE)
-        if station_code:
-            station = await client.get_station(station_code)
-        else:
-            latitude = user_input.get(CONF_LATITUDE)
-            longitude = user_input.get(CONF_LONGITUDE)
-            if latitude is None or longitude is None:
-                raise ValueError("missing_location")
-            station = await client.find_nearest_station(
-                float(latitude),
-                float(longitude),
-                float(user_input[CONF_RADIUS_KM]),
-            )
+        station = await _async_resolve_station(self.hass, user_input)
         name = user_input.get(CONF_NAME)
         return name or f"Vigicrues {station.label}"
 
@@ -114,21 +100,44 @@ class VigicruesAlertOptionsFlow(config_entries.OptionsFlow):
         user_input: Optional[Dict[str, Any]] = None,
     ):
         """Manage options by replacing the config entry data."""
+        errors: Dict[str, str] = {}
         if user_input is not None:
-            data = dict(self._config_entry.data)
-            data.update(_clean_input(user_input))
-            self.hass.config_entries.async_update_entry(self._config_entry, data=data)
-            return self.async_create_entry(title="", data={})
+            try:
+                cleaned = _clean_input(user_input)
+                data = dict(self._config_entry.data)
+                for key in (CONF_STATION_CODE, CONF_WARNING_HEIGHT_M, CONF_CRITICAL_HEIGHT_M):
+                    if key in user_input and key not in cleaned:
+                        data.pop(key, None)
+                data.update(cleaned)
+                if _unique_id(data) != _unique_id(self._config_entry.data):
+                    await _async_resolve_station(self.hass, data)
+            except ValueError as err:
+                errors["base"] = str(err)
+            except VigicruesApiError:
+                errors["base"] = "cannot_connect"
+            else:
+                self.hass.config_entries.async_update_entry(self._config_entry, data=data)
+                return self.async_create_entry(title="", data={})
 
         return self.async_show_form(
             step_id="init",
             data_schema=_schema(
-                dict(self._config_entry.data),
+                user_input if user_input is not None else dict(self._config_entry.data),
                 default_latitude=self.hass.config.latitude,
                 default_longitude=self.hass.config.longitude,
                 include_name=False,
             ),
+            errors=errors,
         )
+
+
+async def _async_resolve_station(hass: HomeAssistant, data: Dict[str, Any]) -> Station:
+    client = VigicruesApiClient(async_get_clientsession(hass))
+    if station_code := data.get(CONF_STATION_CODE):
+        return await client.get_station(station_code)
+    return await client.find_nearest_station(
+        data[CONF_LATITUDE], data[CONF_LONGITUDE], data[CONF_RADIUS_KM]
+    )
 
 
 def _schema(
@@ -214,8 +223,11 @@ def _clean_input(user_input: Dict[str, Any]) -> Dict[str, Any]:
         elif key in cleaned:
             cleaned[key] = _float_value(cleaned[key], key, minimum=0)
 
-    cleaned[CONF_LATITUDE] = _float_value(cleaned[CONF_LATITUDE], CONF_LATITUDE)
-    cleaned[CONF_LONGITUDE] = _float_value(cleaned[CONF_LONGITUDE], CONF_LONGITUDE)
+    for key, limit in ((CONF_LATITUDE, 90), (CONF_LONGITUDE, 180)):
+        if key not in cleaned and not cleaned.get(CONF_STATION_CODE):
+            raise ValueError("missing_location")
+        if key in cleaned:
+            cleaned[key] = _float_value(cleaned[key], key, minimum=-limit, maximum=limit)
     cleaned[CONF_RADIUS_KM] = _float_value(
         cleaned.get(CONF_RADIUS_KM, DEFAULT_RADIUS_KM),
         CONF_RADIUS_KM,
@@ -255,6 +267,8 @@ def _float_value(
         number = float(normalized)
     except (TypeError, ValueError) as err:
         raise ValueError("invalid_number") from err
+    if not isfinite(number):
+        raise ValueError("invalid_number")
     if minimum is not None and number < minimum:
         raise ValueError("invalid_number")
     if maximum is not None and number > maximum:
@@ -271,7 +285,7 @@ def _int_value(
 ) -> int:
     try:
         number = int(value)
-    except (TypeError, ValueError) as err:
+    except (TypeError, ValueError, OverflowError) as err:
         raise ValueError("invalid_number") from err
     if minimum is not None and number < minimum:
         raise ValueError("invalid_number")
@@ -285,5 +299,5 @@ def _unique_id(user_input: Dict[str, Any]) -> str:
         return f"station:{user_input[CONF_STATION_CODE]}"
     latitude = round(float(user_input[CONF_LATITUDE]), 4)
     longitude = round(float(user_input[CONF_LONGITUDE]), 4)
-    radius = round(float(user_input[CONF_RADIUS_KM]), 1)
+    radius = round(float(user_input.get(CONF_RADIUS_KM, DEFAULT_RADIUS_KM)), 1)
     return f"location:{latitude}:{longitude}:{radius}"

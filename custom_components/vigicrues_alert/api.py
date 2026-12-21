@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from math import asin, cos, radians, sin, sqrt
+from math import asin, cos, isfinite, radians, sin, sqrt
 from typing import Any
 
 from aiohttp import ClientError, ClientSession
@@ -49,7 +49,10 @@ def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def _parse_datetime(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    observed_at = datetime.fromisoformat(value)
+    if observed_at.tzinfo is None:
+        raise ValueError("Observation timestamp has no timezone")
+    return observed_at.astimezone(UTC)
 
 
 class VigicruesApiClient:
@@ -58,7 +61,7 @@ class VigicruesApiClient:
     def __init__(self, session: ClientSession) -> None:
         self._session = session
 
-    async def _get_json(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _get_rows(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         url = URL(f"{HUBEAU_BASE_URL}/{path}")
         try:
             async with self._session.get(url, params=params, timeout=20) as response:
@@ -67,13 +70,18 @@ class VigicruesApiClient:
                     raise VigicruesApiError(
                         f"Hub'Eau returned HTTP {response.status}: {text[:200]}"
                     )
-                return await response.json()
-        except ClientError as err:
-            raise VigicruesApiError(f"Hub'Eau request failed: {err}") from err
+                payload = await response.json()
+        except (ClientError, TimeoutError, ValueError) as err:
+            raise VigicruesApiError(f"Hub'Eau request failed for {path}") from err
+
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise VigicruesApiError(f"Hub'Eau returned invalid data for {path}")
+        return rows
 
     async def get_station(self, station_code: str) -> Station:
         """Return metadata for one station."""
-        payload = await self._get_json(
+        rows = await self._get_rows(
             "referentiel/stations",
             {
                 "code_station": station_code,
@@ -89,7 +97,6 @@ class VigicruesApiClient:
                 ),
             },
         )
-        rows = payload.get("data") or []
         if not rows:
             raise VigicruesApiError(f"Station {station_code} introuvable")
         return _station_from_row(rows[0])
@@ -103,7 +110,7 @@ class VigicruesApiClient:
         """Find the nearest station around a location."""
         lat_delta = radius_km / 111.0
         lon_delta = radius_km / max(1.0, 111.0 * cos(radians(latitude)))
-        payload = await self._get_json(
+        rows = await self._get_rows(
             "referentiel/stations",
             {
                 "bbox": ",".join(
@@ -129,7 +136,7 @@ class VigicruesApiClient:
         )
         stations = [
             _station_from_row(row, latitude, longitude)
-            for row in payload.get("data", [])
+            for row in rows
             if row.get("latitude_station") is not None
             and row.get("longitude_station") is not None
         ]
@@ -140,7 +147,7 @@ class VigicruesApiClient:
         ]
         if not stations:
             raise VigicruesApiError("Aucune station hydrometrique trouvee dans le rayon")
-        return min(stations, key=lambda station: station.distance_km or 999999)
+        return min(stations, key=lambda station: station.distance_km)
 
     async def observations(
         self,
@@ -151,7 +158,7 @@ class VigicruesApiClient:
     ) -> list[Observation]:
         """Return recent observations for a station and hydrometric value."""
         start = datetime.now(UTC) - timedelta(hours=history_hours)
-        payload = await self._get_json(
+        rows = await self._get_rows(
             "observations_tr",
             {
                 "code_entite": station_code,
@@ -164,16 +171,20 @@ class VigicruesApiClient:
             },
         )
         observations: list[Observation] = []
-        for row in payload.get("data", []):
+        for row in rows:
             if row.get("resultat_obs") is None or row.get("date_obs") is None:
                 continue
-            observations.append(
-                Observation(
-                    value=float(row["resultat_obs"]),
-                    observed_at=_parse_datetime(row["date_obs"]),
-                )
-            )
-        return observations
+            try:
+                value = float(row["resultat_obs"])
+                observed_at = _parse_datetime(row["date_obs"])
+                if not isfinite(value):
+                    raise ValueError("Non-finite observation")
+            except (TypeError, ValueError, OverflowError) as err:
+                raise VigicruesApiError(
+                    f"Hub'Eau returned an invalid {grandeur} observation for {station_code}"
+                ) from err
+            observations.append(Observation(value=value, observed_at=observed_at))
+        return sorted(observations, key=lambda obs: obs.observed_at, reverse=True)
 
 
 def _station_from_row(
@@ -181,8 +192,16 @@ def _station_from_row(
     latitude: float | None = None,
     longitude: float | None = None,
 ) -> Station:
-    station_latitude = float(row["latitude_station"])
-    station_longitude = float(row["longitude_station"])
+    try:
+        code = row["code_station"]
+        station_latitude = float(row["latitude_station"])
+        station_longitude = float(row["longitude_station"])
+        if not isinstance(code, str) or not code:
+            raise ValueError("Missing station code")
+        if not (-90 <= station_latitude <= 90 and -180 <= station_longitude <= 180):
+            raise ValueError("Invalid station coordinates")
+    except (KeyError, TypeError, ValueError, OverflowError) as err:
+        raise VigicruesApiError("Hub'Eau returned invalid station metadata") from err
     station_distance = None
     if latitude is not None and longitude is not None:
         station_distance = distance_km(
@@ -192,8 +211,8 @@ def _station_from_row(
             station_longitude,
         )
     return Station(
-        code=row["code_station"],
-        label=row.get("libelle_station") or row["code_station"],
+        code=code,
+        label=row.get("libelle_station") or code,
         latitude=station_latitude,
         longitude=station_longitude,
         distance_km=station_distance,

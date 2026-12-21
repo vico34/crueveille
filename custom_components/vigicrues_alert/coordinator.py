@@ -74,7 +74,12 @@ class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
         try:
             station = await self._async_station()
             height_obs = await self._client.observations(station.code, "H")
-            flow_obs = await self._client.observations(station.code, "Q")
+            try:
+                flow_obs = await self._client.observations(station.code, "Q")
+            except VigicruesApiError as err:
+                # Local risk only depends on the height observations.
+                _LOGGER.debug("Could not fetch flow for %s: %s", station.code, err)
+                flow_obs = []
             return self._build_data(station, height_obs, flow_obs)
         except VigicruesApiError as err:
             raise UpdateFailed(str(err)) from err
