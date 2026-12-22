@@ -85,6 +85,7 @@ class VigicruesAlertConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _validate_and_title(self, user_input: Dict[str, Any]) -> str:
         station = await _async_resolve_station(self.hass, user_input)
+        await _validate_upstream(self.hass, user_input, station)
         name = user_input.get(CONF_NAME)
         return name or f"Vigicrues {station.label}"
 
@@ -109,8 +110,11 @@ class VigicruesAlertOptionsFlow(config_entries.OptionsFlow):
                     if key in user_input and key not in cleaned:
                         data.pop(key, None)
                 data.update(cleaned)
-                if _unique_id(data) != _unique_id(self._config_entry.data):
-                    await _async_resolve_station(self.hass, data)
+                location_changed = _unique_id(data) != _unique_id(self._config_entry.data)
+                codes_changed = data["upstream_codes"] != self._config_entry.data.get("upstream_codes", "")
+                if location_changed or codes_changed:
+                    station = await _async_resolve_station(self.hass, data)
+                    await _validate_upstream(self.hass, data, station)
             except ValueError as err:
                 errors["base"] = str(err)
             except VigicruesApiError:
@@ -129,6 +133,16 @@ class VigicruesAlertOptionsFlow(config_entries.OptionsFlow):
             ),
             errors=errors,
         )
+
+
+async def _validate_upstream(hass: HomeAssistant, data: dict, station: Station) -> None:
+    if not data["upstream_codes"]:
+        return
+    client = VigicruesApiClient(async_get_clientsession(hass))
+    for code in data["upstream_codes"].split(", "):
+        if code == station.code.upper():
+            raise ValueError("invalid_upstream")
+        await client.get_station(code)
 
 
 async def _async_resolve_station(hass: HomeAssistant, data: Dict[str, Any]) -> Station:
@@ -165,6 +179,11 @@ def _schema(
                 CONF_STATION_CODE,
                 default=defaults.get(CONF_STATION_CODE, ""),
             ): str,
+            vol.Optional("upstream_codes", default=defaults.get("upstream_codes", "")): str,
+            vol.Optional("weather_enabled", default=defaults.get("weather_enabled", True)): bool,
+            vol.Optional("rain_mm", default=str(defaults.get("rain_mm", 10))): number_input,
+            vol.Optional("rain_probability", default=str(defaults.get("rain_probability", 70))): number_input,
+            vol.Optional("upstream_rise", default=str(defaults.get("upstream_rise", 10))): number_input,
             vol.Optional(
                 CONF_LATITUDE,
                 default=str(latitude),
@@ -212,6 +231,18 @@ def _schema(
 
 def _clean_input(user_input: Dict[str, Any]) -> Dict[str, Any]:
     cleaned = dict(user_input)
+    codes = list(dict.fromkeys(cleaned.get("upstream_codes", "").upper().replace(",", " ").split()))
+    local = cleaned.get(CONF_STATION_CODE, "").strip().upper()
+    if len(codes) > 6 or local in codes or any(not code.isalnum() for code in codes):
+        raise ValueError("invalid_upstream")
+    cleaned["upstream_codes"] = ", ".join(codes)
+    cleaned["rain_mm"] = _float_value(cleaned.get("rain_mm", 10), "rain_mm", minimum=0.1)
+    cleaned["rain_probability"] = _float_value(
+        cleaned.get("rain_probability", 70), "rain_probability", minimum=0, maximum=100
+    )
+    cleaned["upstream_rise"] = _float_value(
+        cleaned.get("upstream_rise", 10), "upstream_rise", minimum=0.1
+    )
     for key in (CONF_STATION_CODE, CONF_NAME):
         if key in cleaned:
             cleaned[key] = str(cleaned[key]).strip()

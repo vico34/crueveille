@@ -63,7 +63,7 @@ class HubEauTests(unittest.IsolatedAsyncioTestCase):
 
 class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_flow_failure_preserves_height_but_height_failure_is_reported(self):
-        entry = MagicMock(data={"station_code": "STATION_A", "critical_height_m": 1})
+        entry = MagicMock(data={"station_code": "STATION_A", "critical_height_m": 1, "weather_enabled": False})
         station = Station("STATION_A", "Test", 43.6, 3.9)
         with patch("custom_components.vigicrues_alert.coordinator.async_get_clientsession"):
             coordinator = VigicruesAlertCoordinator(MagicMock(), entry)
@@ -73,6 +73,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 [Observation(1200, datetime(2026, 12, 21, tzinfo=UTC))],
                 VigicruesApiError("Flow unavailable"),
                 VigicruesApiError("Height unavailable"),
+                [],
             ]
         )
 

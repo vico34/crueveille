@@ -67,6 +67,19 @@ Les seuils de hauteur sont optionnels, car ils dependent du repere local de chaq
 
 Sans seuil de hauteur, l'integration alerte uniquement sur la vitesse de montee et la tendance projetee.
 
+## Préalerte du bassin
+
+Dans les options de CrueVeille, renseignez jusqu’à six codes de stations Hub’Eau séparés par des virgules. Sélectionnez les stations sur le cours d’eau ou ses affluents en amont de votre point de suivi. CrueVeille vérifie leur existence. Le lien hydraulique et les temps de propagation restent à confirmer localement.
+
+- **Précipitations prévues** affiche le cumul en mm aux coordonnées de la station locale. Open-Meteo reçoit ces coordonnées publiques lorsque la météo est activée (par défaut). Les intervalles horaires commencent au début de l’heure en cours et couvrent la durée de projection configurée (3 h par défaut).
+- **Probabilité horaire maximale** indique la plus forte probabilité sur une heure de cette fenêtre. Le signal pluie exige à la fois un cumul et un maximum horaire suffisants.
+- **Montée maximale en amont** expose le maximum des tendances en cm/h. L’attribut `stations` détaille chaque hauteur, date et tendance. Chaque calcul exige au moins 30 minutes de recul dans les deux dernières heures. Les hauteurs dépendent du repère de chaque station.
+- **Préalerte du bassin** expose les états `rain`, `upstream` ou `combined` pour les automatisations. Un signal disponible reste visible même si une autre source manque. En l’absence de dépassement, `incomplete` signale une couverture partielle et `clear` indique que les sources actives sont disponibles et aucun seuil de préalerte n’est atteint. Sans source activée, l’état est inconnu.
+
+Les réglages initiaux (10 mm, 70 %, 10 cm/h en amont) sont des exemples à ajuster au bassin. La préalerte est indépendante du capteur binaire local. La projection de hauteur conserve la pente locale, sans conversion des pluies en hauteur d’eau. Les données sont interrogées toutes les 15 minutes.
+
+Prévisions fournies par [Open-Meteo](https://open-meteo.com/) sous [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Limites importantes
 
 Cette integration ne remplace pas les bulletins officiels Vigicrues, les consignes prefectorales, les alertes FR-Alert ou les dispositifs communaux. Elle produit un signal domotique local a partir des mesures disponibles et de seuils que vous configurez.
