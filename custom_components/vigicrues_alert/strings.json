@@ -20,7 +20,10 @@
           "weather_enabled": "Prévisions Open-Meteo aux coordonnées de la station",
           "rain_mm": "Cumul de précipitations sur la projection (mm)",
           "rain_probability": "Probabilité horaire maximale à atteindre (%)",
-          "upstream_rise": "Seuil de montée en amont (cm/h)"
+          "upstream_rise": "Seuil de montée en amont (cm/h)",
+          "past_threshold": "Seuil de précipitations sur 24 h (mm)",
+          "moisture_threshold": "Seuil d’humidité volumique du sol (%)",
+          "porosity": "Porosité du sol en % (facultatif, pour estimer la saturation)"
         },
         "data_description": {
           "station_code": "Optionnel. S'il est renseigne, la position sert seulement de contexte.",
@@ -58,7 +61,10 @@
           "weather_enabled": "Prévisions Open-Meteo aux coordonnées de la station",
           "rain_mm": "Cumul de précipitations sur la projection (mm)",
           "rain_probability": "Probabilité horaire maximale à atteindre (%)",
-          "upstream_rise": "Seuil de montée en amont (cm/h)"
+          "upstream_rise": "Seuil de montée en amont (cm/h)",
+          "past_threshold": "Seuil de précipitations sur 24 h (mm)",
+          "moisture_threshold": "Seuil d’humidité volumique du sol (%)",
+          "porosity": "Porosité du sol en % (facultatif, pour estimer la saturation)"
         }
       }
     },
@@ -107,6 +113,24 @@
           "upstream": "Hausse en amont",
           "combined": "Précipitations et hausse en amont"
         }
+      },
+      "official_level": {
+        "name": "Vigilance officielle Vigicrues"
+      },
+      "past_rain": {
+        "name": "Précipitations des dernières 24 h"
+      },
+      "soil_moisture": {
+        "name": "Humidité du sol de 0 à 1 cm"
+      },
+      "wet_context": {
+        "name": "Contexte humide"
+      },
+      "suggestions": {
+        "name": "Stations amont possibles"
+      },
+      "saturation": {
+        "name": "Saturation estimée en surface"
       }
     },
     "binary_sensor": {

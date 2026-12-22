@@ -18,6 +18,8 @@ class Rain:
     total_mm: float
     peak_probability: float
     end: datetime
+    past_mm: float | None = None
+    moisture: float | None = None
 
 
 def parse_rain(payload: dict, now: datetime, hours: int) -> Rain:
@@ -35,14 +37,27 @@ def parse_rain(payload: dict, now: datetime, hours: int) -> Rain:
             raise ValueError("Invalid hourly forecast")
         amounts.append(amount)
         probabilities.append(probability)
-    return Rain(round(sum(amounts), 2), max(probabilities), end)
+    past = moisture = None
+    try:
+        index = hourly["time"].index(start.strftime("%Y-%m-%dT%H:%M"))
+        if index >= 23:
+            values = [float(v) for v in hourly["precipitation"][index - 23:index + 1]]
+            if all(isfinite(v) and v >= 0 for v in values):
+                past = round(sum(values), 2)
+        value = float(hourly["soil_moisture_0_to_1cm"][index])
+        if 0 <= value <= 1:
+            moisture = round(value * 100, 1)
+    except (KeyError, IndexError, ValueError, TypeError):
+        pass
+    return Rain(round(sum(amounts), 2), max(probabilities), end, past, moisture)
 
 
 async def forecast(session, station: Station, hours: int) -> Rain | None:
     params = {
         "latitude": station.latitude,
         "longitude": station.longitude,
-        "hourly": "precipitation,precipitation_probability",
+        "hourly": "precipitation,precipitation_probability,soil_moisture_0_to_1cm",
+        "past_hours": 24,
         "forecast_hours": hours + 2,
         "timezone": "UTC",
     }

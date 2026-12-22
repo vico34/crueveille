@@ -90,3 +90,25 @@ Sources:
 
 - API Hydrometrie Hub'Eau: https://hubeau.eaufrance.fr/page/api-hydrometrie
 - Vigicrues: https://www.vigicrues.gouv.fr/
+
+## Réseau et vigilance (0.3.0)
+
+Le capteur **Vigilance officielle Vigicrues** affiche la couleur du tronçon lorsque la station est explicitement répertoriée sur un des trois tronçons proches examinés. Une valeur inconnue peut indiquer une absence de couverture ou un service indisponible. Consultez le [bulletin Vigicrues](https://www.vigicrues.gouv.fr/) pour les consignes et les horaires. Sources utilisées [carte GeoJSON](https://www.vigicrues.gouv.fr/services/InfoVigiCru.geojson) et [référentiel des tronçons](https://www.vigicrues.gouv.fr/services/TronEntVigiCru.json).
+
+Dans **Stations amont possibles**, ouvrez l’attribut `candidates`. La recherche locale filtre les stations actives du même cours d’eau avec un repère plus élevé dans le même système altimétrique. Le champ `same_reach` indique si le rattachement au même tronçon a été retrouvé. Vérifiez le sens d’écoulement et les ouvrages sur la carte avant de copier les codes dans les options. Cette méthode peut manquer les affluents ou suggérer un mauvais emplacement.
+
+Chaque capteur **Amont** expose le décalage `peak_delay_min` entre les deux maxima des six dernières heures. Le calcul demande deux pics distincts, chacun entouré de deux observations de chaque côté, une amplitude de 5 cm de part et d’autre et des intervalles de 45 minutes au plus. Une valeur vide indique que la chronologie ou les données sont insuffisantes. Deux pics peuvent avoir des causes différentes. Ce décalage observé ne prédit pas l’heure de la prochaine crue.
+
+Le **Contexte humide** combine les précipitations modélisées des 24 dernières heures et l’humidité volumique des premiers 0 à 1 cm de sol à la station locale. Les seuils de départ (20 mm et 35 %) sont ajustables. Pour obtenir une saturation superficielle indicative, renseignez la porosité locale en pourcentage. Le calcul divise l’humidité volumique par la porosité et plafonne à 100 %. Sans porosité la saturation reste inconnue. Ce contexte et la vigilance officielle sont des indicateurs indépendants des seuils d’alerte locaux.
+
+## Carte interactive
+
+Après redémarrage, ajoutez la ressource JavaScript de type module `/crueveille/map.js` dans les ressources du tableau de bord Home Assistant. Ajoutez une carte manuelle avec l’identifiant réel de votre capteur de hauteur locale.
+
+```yaml
+type: custom:crueveille-map
+title: Suivi du bassin
+entity: sensor.ma_station_hauteur_d_eau
+```
+
+La carte utilise le composant cartographique de Home Assistant. Elle retrouve les capteurs amont géolocalisés du même appareil. Touchez une ligne pour consulter le détail et l’historique.

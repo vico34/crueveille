@@ -181,6 +181,9 @@ def _schema(
             ): str,
             vol.Optional("upstream_codes", default=defaults.get("upstream_codes", "")): str,
             vol.Optional("weather_enabled", default=defaults.get("weather_enabled", True)): bool,
+            vol.Optional("porosity", default=str(defaults.get("porosity") or "")): number_input,
+            vol.Optional("past_threshold", default=str(defaults.get("past_threshold", 20))): number_input,
+            vol.Optional("moisture_threshold", default=str(defaults.get("moisture_threshold", 35))): number_input,
             vol.Optional("rain_mm", default=str(defaults.get("rain_mm", 10))): number_input,
             vol.Optional("rain_probability", default=str(defaults.get("rain_probability", 70))): number_input,
             vol.Optional("upstream_rise", default=str(defaults.get("upstream_rise", 10))): number_input,
@@ -236,6 +239,16 @@ def _clean_input(user_input: Dict[str, Any]) -> Dict[str, Any]:
     if len(codes) > 6 or local in codes or any(not code.isalnum() for code in codes):
         raise ValueError("invalid_upstream")
     cleaned["upstream_codes"] = ", ".join(codes)
+    porosity = cleaned.get("porosity")
+    cleaned["porosity"] = None if porosity in ("", None) else _float_value(
+        porosity, "porosity", minimum=1, maximum=100
+    )
+    cleaned["past_threshold"] = _float_value(
+        cleaned.get("past_threshold", 20), "past_threshold", minimum=0.1
+    )
+    cleaned["moisture_threshold"] = _float_value(
+        cleaned.get("moisture_threshold", 35), "moisture_threshold", minimum=0.1, maximum=100
+    )
     cleaned["rain_mm"] = _float_value(cleaned.get("rain_mm", 10), "rain_mm", minimum=0.1)
     cleaned["rain_probability"] = _float_value(
         cleaned.get("rain_probability", 70), "rain_probability", minimum=0, maximum=100

@@ -67,6 +67,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         station = Station("STATION_A", "Test", 43.6, 3.9)
         with patch("custom_components.vigicrues_alert.coordinator.async_get_clientsession"):
             coordinator = VigicruesAlertCoordinator(MagicMock(), entry)
+        coordinator._network_data = AsyncMock(return_value={})
         coordinator._client.get_station = AsyncMock(return_value=station)
         coordinator._client.observations = AsyncMock(
             side_effect=[

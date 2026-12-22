@@ -15,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import Observation, Station, VigicruesApiClient, VigicruesApiError
+from .network import candidates, discover, observed_delay
 from .basin import Rain, forecast, upstream
 from .const import (
     CONF_CRITICAL_HEIGHT_M,
@@ -58,6 +59,10 @@ class VigicruesAlertData:
     upstream_rate: float | None = None
     upstream_details: dict = field(default_factory=dict)
     basin_watch: str | None = None
+    official: dict = field(default_factory=dict)
+    suggestions: list = field(default_factory=list)
+    wet_context: bool | None = None
+    saturation: float | None = None
 
 
 class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
@@ -76,6 +81,9 @@ class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
         self._session = async_get_clientsession(hass)
         self._client = VigicruesApiClient(self._session)
         self._station: Station | None = None
+        self._network = {}
+        self._locations = {}
+        self._suggestions = None
 
     async def _async_update_data(self) -> VigicruesAlertData:
         try:
@@ -84,18 +92,47 @@ class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
             hours = int(settings.get(CONF_FORECAST_HOURS, DEFAULT_FORECAST_HOURS))
             codes = settings.get("upstream_codes", "").replace(",", " ").split()
             weather = settings.get("weather_enabled", True)
-            height, flow, readings, rain = await asyncio.gather(
+            height, flow, readings, rain, official = await asyncio.gather(
                 self._client.observations(station.code, "H"),
                 self._optional_flow(station.code),
                 upstream(self._client, codes, station.code),
                 self._rain(station, hours, weather),
+                self._network_data(station, codes),
             )
             data = self._build_data(station, height, flow)
-            return self._with_basin(data, readings, rain, weather)
+            data = self._with_basin(data, readings, rain, weather, height)
+            return replace(data, official=official, suggestions=self._suggestions or [])
         except VigicruesApiError as err:
             raise UpdateFailed(str(err)) from err
         except (KeyError, TypeError, ValueError) as err:
             raise ConfigEntryError(f"Configuration Vigicrues invalide: {err}") from err
+
+    async def _network_data(self, station, codes):
+        official = {}
+        try:
+            async with asyncio.timeout(12):
+                official = await discover(self._session, station, self._network)
+                if self._suggestions is None:
+                    lat, lon = station.latitude, station.longitude
+                    rows = await self._client._get_rows("referentiel/stations", {
+                        "bbox": f"{lon-0.6},{lat-0.4},{lon+0.6},{lat+0.4}",
+                        "size": 1000,
+                        "fields": "code_station,libelle_station,latitude_station,longitude_station,"
+                                  "code_cours_eau,code_systeme_alti_site,altitude_ref_alti_station,en_service",
+                    })
+                    self._suggestions = candidates(rows, station, self._network.get("codes", []))
+                if codes and any(code not in self._locations for code in codes):
+                    rows = await self._client._get_rows("referentiel/stations", {
+                        "code_station": ",".join(codes), "size": 6,
+                    })
+                    for row in rows:
+                        self._locations[row["code_station"]] = {
+                            "latitude": row["latitude_station"], "longitude": row["longitude_station"],
+                            "name": row.get("libelle_station"),
+                        }
+        except (TimeoutError, VigicruesApiError, TypeError, KeyError, ValueError):
+            _LOGGER.debug("Incomplete network metadata for %s", station.code)
+        return official
 
     async def _optional_flow(self, code: str) -> list[Observation]:
         try:
@@ -109,7 +146,7 @@ class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
             return await forecast(self._session, station, hours)
         return None
 
-    def _with_basin(self, data, readings, rain, weather):
+    def _with_basin(self, data, readings, rain, weather, heights=()):
         settings = self.config_entry.data
         now = datetime.now(UTC)
         details = {}
@@ -123,6 +160,8 @@ class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
             if rate is not None:
                 rates.append(rate)
             details[code] = {
+                **self._locations.get(code, {}),
+                "peak_delay_min": observed_delay(heights, observations),
                 "rise_cm_h": rate,
                 "height_m": recent[0].value / 1000 if recent else None,
                 "observed_at": utc_iso(observations[0].observed_at) if observations else None,
@@ -139,8 +178,17 @@ class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
         if not signals and (weather or readings):
             incomplete = (weather and rain is None) or len(rates) < len(readings)
             state = "incomplete" if incomplete else "clear"
+        saturation = None
+        porosity = settings.get("porosity")
+        if porosity and rain and rain.moisture is not None:
+            saturation = min(100, round(100 * rain.moisture / porosity, 1))
+        wet = None
+        if rain and rain.past_mm is not None and rain.moisture is not None:
+            wet = rain.past_mm >= settings.get("past_threshold", 20) and (
+                rain.moisture >= settings.get("moisture_threshold", 35)
+            )
         return replace(
-            data, rain=rain, upstream_rate=peak, upstream_details=details, basin_watch=state
+            data, saturation=saturation, wet_context=wet, rain=rain, upstream_rate=peak, upstream_details=details, basin_watch=state
         )
 
     async def _async_station(self) -> Station:

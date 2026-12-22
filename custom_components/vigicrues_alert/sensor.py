@@ -35,6 +35,32 @@ class VigicruesSensorDescription(SensorEntityDescription):
 
 SENSORS: tuple[VigicruesSensorDescription, ...] = (
     VigicruesSensorDescription(
+        key="official_level", translation_key="official_level",
+        value_fn=lambda data: data.official.get("level"),
+    ),
+    VigicruesSensorDescription(
+        key="past_rain", translation_key="past_rain", native_unit_of_measurement="mm",
+        value_fn=lambda data: data.rain.past_mm if data.rain else None,
+    ),
+    VigicruesSensorDescription(
+        key="saturation", translation_key="saturation", native_unit_of_measurement="%",
+        value_fn=lambda data: data.saturation,
+    ),
+    VigicruesSensorDescription(
+        key="soil_moisture", translation_key="soil_moisture", native_unit_of_measurement="%",
+        value_fn=lambda data: data.rain.moisture if data.rain else None,
+    ),
+    VigicruesSensorDescription(
+        key="wet_context", translation_key="wet_context",
+        value_fn=lambda data: None if data.wet_context is None else (
+            "humide" if data.wet_context else "sous_seuil"
+        ),
+    ),
+    VigicruesSensorDescription(
+        key="suggestions", translation_key="suggestions",
+        value_fn=lambda data: len(data.suggestions),
+    ),
+    VigicruesSensorDescription(
         key="rain_total",
         translation_key="rain_total",
         native_unit_of_measurement="mm",
@@ -116,9 +142,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors."""
     coordinator: VigicruesAlertCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(
-        VigicruesSensor(coordinator, description) for description in SENSORS
-    )
+    entities = [VigicruesSensor(coordinator, description) for description in SENSORS]
+    for code in entry.data.get("upstream_codes", "").replace(",", " ").split():
+        entities.append(UpstreamSensor(coordinator, code))
+    async_add_entities(entities)
 
 
 class VigicruesSensor(VigicruesAlertEntity, SensorEntity):
@@ -146,7 +173,20 @@ class VigicruesSensor(VigicruesAlertEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return extra attributes."""
         data = self.coordinator.data
-        if self.entity_description.key in ("rain_total", "rain_probability", "basin_watch"):
+        key = self.entity_description.key
+        if key == "official_level":
+            return {**data.official, "source": "https://www.vigicrues.gouv.fr/"}
+        if key == "suggestions":
+            return {"candidates": data.suggestions}
+        if key == "water_level":
+            return {
+                "latitude": data.station.latitude, "longitude": data.station.longitude,
+                "station_code": data.station.code, "station_name": data.station.label,
+                "station_latitude": data.station.latitude, "station_longitude": data.station.longitude,
+                "height_observed_at": utc_iso(data.height_observed_at),
+                "flow_observed_at": utc_iso(data.flow_observed_at), "alert_reason": data.alert_reason,
+            }
+        if self.entity_description.key in ("saturation", "past_rain", "soil_moisture", "wet_context", "rain_total", "rain_probability", "basin_watch"):
             return {
                 "station_code": data.station.code,
                 "weather_source": "Open-Meteo (https://open-meteo.com/)",
@@ -164,3 +204,24 @@ class VigicruesSensor(VigicruesAlertEntity, SensorEntity):
             "flow_observed_at": utc_iso(data.flow_observed_at),
             "alert_reason": data.alert_reason,
         }
+
+
+class UpstreamSensor(VigicruesAlertEntity, SensorEntity):
+    """Geolocated water level for the native interactive map."""
+
+    _attr_native_unit_of_measurement = UnitOfLength.METERS
+    _attr_icon = "mdi:waves-arrow-up"
+
+    def __init__(self, coordinator, code):
+        super().__init__(coordinator)
+        self.code = code
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_upstream_{code}"
+        self._attr_name = f"Amont {code}"
+
+    @property
+    def native_value(self):
+        return self.coordinator.data.upstream_details.get(self.code, {}).get("height_m")
+
+    @property
+    def extra_state_attributes(self):
+        return {"station_code": self.code, **self.coordinator.data.upstream_details.get(self.code, {})}
