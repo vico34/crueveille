@@ -35,6 +35,31 @@ class VigicruesSensorDescription(SensorEntityDescription):
 
 SENSORS: tuple[VigicruesSensorDescription, ...] = (
     VigicruesSensorDescription(
+        key="rain_total",
+        translation_key="rain_total",
+        native_unit_of_measurement="mm",
+        value_fn=lambda data: data.rain.total_mm if data.rain else None,
+    ),
+    VigicruesSensorDescription(
+        key="rain_probability",
+        translation_key="rain_probability",
+        native_unit_of_measurement="%",
+        value_fn=lambda data: data.rain.peak_probability if data.rain else None,
+    ),
+    VigicruesSensorDescription(
+        key="upstream_rate",
+        translation_key="upstream_rate",
+        native_unit_of_measurement=CM_PER_HOUR,
+        value_fn=lambda data: data.upstream_rate,
+    ),
+    VigicruesSensorDescription(
+        key="basin_watch",
+        translation_key="basin_watch",
+        device_class=SensorDeviceClass.ENUM,
+        options=["clear", "incomplete", "rain", "upstream", "combined"],
+        value_fn=lambda data: data.basin_watch,
+    ),
+    VigicruesSensorDescription(
         key="water_level",
         translation_key="water_level",
         device_class=SensorDeviceClass.DISTANCE,
@@ -121,6 +146,15 @@ class VigicruesSensor(VigicruesAlertEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return extra attributes."""
         data = self.coordinator.data
+        if self.entity_description.key in ("rain_total", "rain_probability", "basin_watch"):
+            return {
+                "station_code": data.station.code,
+                "weather_source": "Open-Meteo (https://open-meteo.com/)",
+                "forecast_end": utc_iso(data.rain.end) if data.rain else None,
+                "forecast_hours": self.coordinator.config_entry.data.get("forecast_hours", 3),
+            }
+        if self.entity_description.key == "upstream_rate":
+            return {"stations": data.upstream_details}
         return {
             "station_code": data.station.code,
             "station_name": data.station.label,

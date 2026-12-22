@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+import asyncio
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 import logging
 from statistics import mean
 
@@ -14,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import Observation, Station, VigicruesApiClient, VigicruesApiError
+from .basin import Rain, forecast, upstream
 from .const import (
     CONF_CRITICAL_HEIGHT_M,
     CONF_CRITICAL_RISE_CM_H,
@@ -52,6 +54,10 @@ class VigicruesAlertData:
     forecast_height_m: float | None
     risk_level: str
     alert_reason: str
+    rain: Rain | None = None
+    upstream_rate: float | None = None
+    upstream_details: dict = field(default_factory=dict)
+    basin_watch: str | None = None
 
 
 class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
@@ -67,24 +73,75 @@ class VigicruesAlertCoordinator(DataUpdateCoordinator[VigicruesAlertData]):
             update_interval=SCAN_INTERVAL,
             config_entry=entry,
         )
-        self._client = VigicruesApiClient(async_get_clientsession(hass))
+        self._session = async_get_clientsession(hass)
+        self._client = VigicruesApiClient(self._session)
         self._station: Station | None = None
 
     async def _async_update_data(self) -> VigicruesAlertData:
         try:
             station = await self._async_station()
-            height_obs = await self._client.observations(station.code, "H")
-            try:
-                flow_obs = await self._client.observations(station.code, "Q")
-            except VigicruesApiError as err:
-                # Local risk only depends on the height observations.
-                _LOGGER.debug("Could not fetch flow for %s: %s", station.code, err)
-                flow_obs = []
-            return self._build_data(station, height_obs, flow_obs)
+            settings = self.config_entry.data
+            hours = int(settings.get(CONF_FORECAST_HOURS, DEFAULT_FORECAST_HOURS))
+            codes = settings.get("upstream_codes", "").replace(",", " ").split()
+            weather = settings.get("weather_enabled", True)
+            height, flow, readings, rain = await asyncio.gather(
+                self._client.observations(station.code, "H"),
+                self._optional_flow(station.code),
+                upstream(self._client, codes, station.code),
+                self._rain(station, hours, weather),
+            )
+            data = self._build_data(station, height, flow)
+            return self._with_basin(data, readings, rain, weather)
         except VigicruesApiError as err:
             raise UpdateFailed(str(err)) from err
         except (KeyError, TypeError, ValueError) as err:
             raise ConfigEntryError(f"Configuration Vigicrues invalide: {err}") from err
+
+    async def _optional_flow(self, code: str) -> list[Observation]:
+        try:
+            return await self._client.observations(code, "Q")
+        except VigicruesApiError as err:
+            _LOGGER.debug("Could not fetch flow for %s: %s", code, err)
+            return []
+
+    async def _rain(self, station: Station, hours: int, enabled: bool) -> Rain | None:
+        if enabled:
+            return await forecast(self._session, station, hours)
+        return None
+
+    def _with_basin(self, data, readings, rain, weather):
+        settings = self.config_entry.data
+        now = datetime.now(UTC)
+        details = {}
+        rates = []
+        for code, observations in readings.items():
+            recent = [
+                obs for obs in observations
+                if timedelta(0) <= now - obs.observed_at <= timedelta(hours=2)
+            ]
+            rate = _rise_cm_per_hour(recent)
+            if rate is not None:
+                rates.append(rate)
+            details[code] = {
+                "rise_cm_h": rate,
+                "height_m": recent[0].value / 1000 if recent else None,
+                "observed_at": utc_iso(observations[0].observed_at) if observations else None,
+            }
+        peak = max(rates, default=None)
+        signals = []
+        if rain and rain.total_mm >= settings.get("rain_mm", 10) and (
+            rain.peak_probability >= settings.get("rain_probability", 70)
+        ):
+            signals.append("rain")
+        if peak is not None and peak >= settings.get("upstream_rise", 10):
+            signals.append("upstream")
+        state = "combined" if len(signals) == 2 else next(iter(signals), None)
+        if not signals and (weather or readings):
+            incomplete = (weather and rain is None) or len(rates) < len(readings)
+            state = "incomplete" if incomplete else "clear"
+        return replace(
+            data, rain=rain, upstream_rate=peak, upstream_details=details, basin_watch=state
+        )
 
     async def _async_station(self) -> Station:
         if self._station is not None:

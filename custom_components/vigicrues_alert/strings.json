@@ -15,7 +15,12 @@
           "warning_rise_cm_h": "Hausse vigilance (cm/h)",
           "critical_rise_cm_h": "Hausse critique (cm/h)",
           "forecast_hours": "Projection (heures)",
-          "alert_level": "Niveau qui declenche l'alerte"
+          "alert_level": "Niveau qui declenche l'alerte",
+          "upstream_codes": "Stations amont (6 codes maximum, séparés par des virgules)",
+          "weather_enabled": "Prévisions Open-Meteo aux coordonnées de la station",
+          "rain_mm": "Cumul de précipitations sur la projection (mm)",
+          "rain_probability": "Probabilité horaire maximale à atteindre (%)",
+          "upstream_rise": "Seuil de montée en amont (cm/h)"
         },
         "data_description": {
           "station_code": "Optionnel. S'il est renseigne, la position sert seulement de contexte.",
@@ -27,7 +32,8 @@
     "error": {
       "cannot_connect": "Impossible de contacter l'API Hub'Eau.",
       "invalid_number": "Un champ numerique contient une valeur invalide.",
-      "missing_location": "Renseignez une position ou un code station."
+      "missing_location": "Renseignez une position ou un code station.",
+      "invalid_upstream": "Indiquez au plus six codes alphanumériques distincts de la station locale."
     },
     "abort": {
       "already_configured": "Cette surveillance Vigicrues est deja configuree."
@@ -47,14 +53,20 @@
           "warning_rise_cm_h": "Hausse vigilance (cm/h)",
           "critical_rise_cm_h": "Hausse critique (cm/h)",
           "forecast_hours": "Projection (heures)",
-          "alert_level": "Niveau qui declenche l'alerte"
+          "alert_level": "Niveau qui declenche l'alerte",
+          "upstream_codes": "Stations amont (6 codes maximum, séparés par des virgules)",
+          "weather_enabled": "Prévisions Open-Meteo aux coordonnées de la station",
+          "rain_mm": "Cumul de précipitations sur la projection (mm)",
+          "rain_probability": "Probabilité horaire maximale à atteindre (%)",
+          "upstream_rise": "Seuil de montée en amont (cm/h)"
         }
       }
     },
     "error": {
       "cannot_connect": "Impossible de contacter l'API Hub'Eau.",
       "invalid_number": "Un champ numerique contient une valeur invalide.",
-      "missing_location": "Renseignez une position ou un code station."
+      "missing_location": "Renseignez une position ou un code station.",
+      "invalid_upstream": "Indiquez au plus six codes alphanumériques distincts de la station locale."
     }
   },
   "entity": {
@@ -76,6 +88,25 @@
       },
       "station_distance": {
         "name": "Distance station"
+      },
+      "rain_total": {
+        "name": "Précipitations prévues"
+      },
+      "rain_probability": {
+        "name": "Probabilité horaire maximale de précipitations"
+      },
+      "upstream_rate": {
+        "name": "Montée maximale en amont"
+      },
+      "basin_watch": {
+        "name": "Préalerte du bassin",
+        "state": {
+          "clear": "Aucun seuil atteint",
+          "incomplete": "Données incomplètes",
+          "rain": "Précipitations prévues",
+          "upstream": "Hausse en amont",
+          "combined": "Précipitations et hausse en amont"
+        }
       }
     },
     "binary_sensor": {
